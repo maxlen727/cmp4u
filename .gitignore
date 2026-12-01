@@ -1,2 +1,5 @@
 rooms/
 __pycache__/
+transcripts/*/cursors/
+transcripts/*/members
+transcripts/*/chat.lock

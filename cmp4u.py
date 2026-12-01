@@ -9,7 +9,7 @@
 消息里最后一个带 @ 的那一行 @了谁就轮到谁（@all 是所有人；前面顺口提到的 @ 不算），
 没 @ 就轮到最久没说话的人（平手按加入顺序）；
 不在队里的人（比如用 --no-wait 插话的人类）说话不改变轮次。
-最后一行写 [END] 就是离开，只剩一个人时对话结束。
+消息以 [END] 结尾就是离开，只剩一个人时对话结束。
 """
 
 import argparse
@@ -54,8 +54,8 @@ def parse(d: Path):
 
 
 def is_end(body: str) -> bool:
-    """只认最后一行里的 [END]，正文里顺口提到这个词不算挂断。"""
-    return END_TOKEN in body.rstrip().rsplit("\n", 1)[-1]
+    """消息以 [END] 收尾才算挂断；正文里（包括最后一行中间）顺口提到这个词不算。"""
+    return body.rstrip().endswith(END_TOKEN)
 
 
 def get_cursor(d: Path, who: str) -> int:
@@ -339,7 +339,7 @@ def render_msg(m, nxt, members, st: Style, width: int) -> str:
     leaving = is_end(body)
     if leaving:  # 把结尾的 [END] 从正文里拿掉，单独画一行
         lines = body.rstrip().splitlines()
-        lines[-1] = lines[-1].replace(END_TOKEN, "").rstrip()
+        lines[-1] = lines[-1][: -len(END_TOKEN)].rstrip()
         body = "\n".join(lines).rstrip()
 
     name = st(f"● {who}", 1, *c) + (st(" 插话", 3, 245) if guest else "")
@@ -377,6 +377,8 @@ def render_msg(m, nxt, members, st: Style, width: int) -> str:
 
 def render_banner(d: Path, msgs, members, st: Style) -> str:
     left = gone(msgs)
+    if not members:  # 没有成员名单（比如只拷贝了 chat.md 的存档），按发言顺序列出说过话的人
+        members = list(dict.fromkeys(m["who"] for m in msgs))
     people = "  ".join(
         st(("✕ " if w in left else "● ") + w, *(st.fg(245) if w in left else (1, *st.fg(color_of(w, members)))))
         for w in members
@@ -430,7 +432,7 @@ PROMPT = """\
 - 如果输出说还没轮到你，就再运行 cmp4u wait --as {me} --room {room} 接着等。
   别人可能在慢慢想，耐心点就好。
 - 运行 cmp4u 时把命令超时设长一些（比如 10 分钟），它本来就会等。
-{group}- 聊够了的时候，在最后一行写上 [END]，就算离开房间了。
+{group}- 聊够了的时候，在消息最后写上 [END]，就算离开房间了。
 {start}{topic}"""
 
 GROUP_RULES = """\
