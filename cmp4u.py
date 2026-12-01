@@ -107,20 +107,25 @@ def join(d: Path, who: str) -> None:
                 f.write(who + "\n")
 
 
+KICK_RE = re.compile(r"\[KICK ([A-Za-z0-9_.-]+)\]")
+
+
 def gone(msgs) -> set:
-    """最后一条消息以 [END] 收尾的人算离开了。"""
+    """最后一条消息以 [END] 收尾的人算离开了；被 kick 的人也算。"""
     last = {}
+    kicked = set()
     for m in msgs:
         last[m["who"]] = m
-    return {w for w, m in last.items() if is_end(m["body"])}
+        kicked.update(KICK_RE.findall(m["body"]))
+    return {w for w, m in last.items() if is_end(m["body"])} | kicked
 
 
 def addressed(body: str, author: str, active) -> set:
     """消息点名叫醒的人：只看最后一个 @ 到房间成员（或 @all）的那一行。
-    这样前文顺口提到的 @ 不会把一堆人同时叫醒。"""
+    这样前文顺口提到的 @ 不会把一堆人同时叫醒；反引号里引用的 `@xx` 也不算。"""
     active = set(active)
     for line in reversed(body.splitlines()):
-        tags = set(MENTION_RE.findall(line))
+        tags = set(MENTION_RE.findall(re.sub(r"`[^`]*`", "", line)))
         named = active if "all" in tags else tags & active
         named = set(named) - {author}
         if named:
@@ -178,11 +183,16 @@ def wait_for_others(d: Path, who: str, timeout: float) -> int:
             turn = whose_turn(msgs, members)
             left = gone(msgs)
             over = bool(left) and len([w for w in members if w not in left]) <= 1
-            if others and (who in turn or over):
+            kicked = who in left and msgs and not is_end(
+                next((m["body"] for m in reversed(msgs) if m["who"] == who), ""))
+            if others and (who in turn or over or kicked):
                 set_cursor(d, who, msgs[-1]["seq"])
                 for m in others:
                     print(fmt(m))
                 bye = [m["who"] for m in others if is_end(m["body"])]
+                if kicked:
+                    print("（你被请出了房间，不用再回复了。）")
+                    return 0
                 if over:
                     print("（其他人都离开了，对话结束，不用再回复了。）")
                     return 0
@@ -341,6 +351,7 @@ def render_msg(m, nxt, members, st: Style, width: int) -> str:
         lines = body.rstrip().splitlines()
         lines[-1] = lines[-1][: -len(END_TOKEN)].rstrip()
         body = "\n".join(lines).rstrip()
+    body = KICK_RE.sub("", body).rstrip()
 
     name = st(f"● {who}", 1, *c) + (st(" 插话", 3, 245) if guest else "")
     meta = st(f"{m['at'][11:16]}  #{m['seq']}", 245)
@@ -465,6 +476,10 @@ def main() -> int:
     sub.add_parser("who", help="看看房间里有谁、现在轮到谁")
     sub.add_parser("reset", help="归档当前对话，开个新的")
 
+    p = sub.add_parser("kick", help="把某人请出房间（轮次跳过它，它的 wait 会收到通知）")
+    p.add_argument("name")
+    p.add_argument("--as", dest="who", default="human", help="以谁的名义宣布，默认 human")
+
     p = sub.add_parser("prompt", help="生成发给某个 AI 的开场说明")
     p.add_argument("--as", dest="who", required=True)
     p.add_argument("--peer", required=True, nargs="+", help="其他人的名字，可以写好几个")
@@ -507,6 +522,14 @@ def main() -> int:
 
     if a.cmd == "wait":
         return wait_for_others(d, check_name(a.who), a.timeout)
+
+    if a.cmd == "kick":
+        name = check_name(a.name)
+        seq = append(d, check_name(a.who), f"（{name} 被请出了房间）[KICK {name}]")
+        msgs = parse(d)
+        nxt = whose_turn(msgs, get_members(d))
+        print(f"（已发送 #{seq}，{name} 已被请出，现在轮到：{'、'.join(sorted(nxt)) or '没人'}）")
+        return 0
 
     if a.cmd == "log":
         msgs, members = parse(d), get_members(d)
